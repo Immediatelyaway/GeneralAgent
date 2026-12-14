@@ -1,0 +1,9 @@
+{
+  "name": "@immediatelyaway/general-agent",
+  "version": "0.1.0",
+  "description": "GeneralAgent HTTP client for browsers and Fetch-compatible runtimes",
+  "type": "module",
+  "exports": { ".": { "types": "./index.d.ts", "import": "./index.js" } },
+  "files": ["index.js", "index.d.ts", "README.md"],
+  "scripts": { "test": "node --test" }
+}
