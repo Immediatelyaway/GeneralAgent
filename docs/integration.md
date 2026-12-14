@@ -46,7 +46,7 @@ onMounted(() => session.load().catch(() => { failed.value = true }))
 | 请求 | 作用 |
 | --- | --- |
 | GET `/agent/session` | 获取当前用户及偏好 |
-| GET `/agent/tools` | 查询当前账户可见的工具，返回 name、label、readOnly |
+| GET `/agent/tools` | 查询当前账户可见的工具，返回 name、label、readOnly、category、description、example、acceptsInput |
 | GET `/agent/models` | 从 items 选取有权限的文本模型，vision 表示图像能力 |
 | POST `/agent/chats` | 用 `{"title":"工单咨询","approval":"CHANGES"}` 创建聊天，需要问答时另传 modelId |
 | POST `/agent/chats/{id}/turns` | 提交 `{"text":"/time","attachments":[]}`，202 表示已入队 |
@@ -61,9 +61,17 @@ onMounted(() => session.load().catch(() => { failed.value = true }))
 
 附件使用 `{"name":"example.txt","kind":"TEXT","content":"原文"}`。图片使用 IMAGE，DOCX 使用 FILE，二者 content 都是纯 Base64。Vue 端会先提取 PDF 文字。每次最多 200 个文件，单个 4 MiB，合计 12 MiB。模型输入另有限制，附件文本合计 60000 字符，图像合计 2 MiB。不要把密钥、登录 Cookie 或无关页面内容当作附件传递。
 
+## 多步任务与审批
+
+- 组合命令通过现有 `/turns` 提交。`/flow /column 金额 @file |> /stats |> /note 本月统计` 将单个附件中的金额列交给统计工具，最后请求保存笔记。各步用两侧带空白的 `|>` 分开。先解析 2 至 6 个命令，再绑定数据。首步可在末尾使用 `@file` 或 `@last`，后续各步自动接收上一项输出。附件、历史回答和工具结果只作为数据。写操作只能放在最后一步。执行出错即停止该组合。
+- `AGENT_MODEL_TOOLS=true` 时，已选模型、未命中本地命令的请求可以进入调度。支持纯文本或单个文本类附件，图片或多附件请求仍走普通问答。模型接收本次目标、强度、已授权并提供 `modelDescription()` 的工具说明和示例，以及本次已完成步骤的参数、结果摘要和澄清记录。工具结果最多反馈 4000 字符。模型可用 `@previous` 引用上一项成功且未截断的输出。工具调用和澄清合计最多 6 步。不可用的 JSON 提议允许纠正一次，首轮无法规划时回到普通问答，后续无法规划或重复提议时停止。
+- 对于单个附件，调度器先提供文件类型提示。首个工具须支持只读输入并使用 `@file`，审批显示命令和附件名。批准后服务端才将附件绑定到工具，最多 60000 字符。模型后续能看到工具返回的内容。普通问答和未能规划而回到问答的情况仍按原有方式将附件发往模型。敏感数据请使用明确的本地组合命令，并注意聊天历史的可见范围。
+- `pending.kind` 为 `APPROVAL` 时，向用户展示完整的 `description` 和可选项。`pending.data.modelProposed` 为真时同时展示 `purpose`、`step`，说明结果可能发往所选模型。模型提出的每一步都要审批。`QUESTION` 时展示问题并收集回答。`/resolve` 的 `decision` 为批准选项值、澄清文本或 `decline`。每次处理后重新等候，可能连续出现多次待处理项。
+- 除上述附件引用外，审批命令含展开后的参数最多 4000 字符。支持输入且可直接执行的只读工具上限为 60000 字符，工具可另设限制。`TOOL` 消息的 `details` 包含 `name`、`readOnly`、`step`、`stage`、`elapsedMs`、`result` 及 `truncated`。订阅方可在 `AGENT_CHAT_CHANGED` 后重取快照。服务端保存执行记录和检查点，遇到已记录的中断步骤将停止重放。外部写入仍需宿主保证幂等性。
+
 ## 添加业务工具
 
-在 `backend/src/main/java/io/generalagent/tools/CountCharacters.java` 加入下面的示例，重启服务后发送 `/count 你好`。工具由 Spring 自动发现，工具目录及首页按钮随之更新。
+在 `backend/src/main/java/io/generalagent/tools/CountCharacters.java` 加入下面的示例，重启服务后发送 `/char_count 你好`。工具由 Spring 自动发现，工具目录及工具箱随之更新。
 
 ```java
 package io.generalagent.tools;
@@ -73,9 +81,12 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class CountCharacters implements ChatTool {
-    public String name() { return "count"; }
+    public String name() { return "char_count"; }
     public String label() { return "统计字符数"; }
     public boolean readOnly() { return true; }
+    public boolean acceptsInput() { return true; }
+    public String category() { return "示例"; }
+    public String example() { return "你好"; }
     public String modelDescription() { return "统计指定文本的字符数。参数是要统计的原文。"; }
     public String execute(long userId, String argument) {
         return "字符数 " + argument.codePointCount(0, argument.length());
@@ -83,10 +94,11 @@ public class CountCharacters implements ChatTool {
 }
 ```
 
-- 工具名使用小写字母开头，后续可用小写字母、数字和下划线，总长最多 40，`doc` 为保留名。重名会在启动时被拒绝。
+- 工具名使用小写字母开头，后续可用小写字母、数字和下划线，总长最多 40，`doc` 和 `flow` 为保留名。重名会在启动时被拒绝。
 - 默认按写操作处理。可覆写 `availableTo(long userId)` 控制可见性，执行和恢复审批时会重新校验。工具内部仍需校验具体资源归属和参数。对外部写入设置超时、幂等键和审计，不要把用户参数拼接为命令。
 - 先解析 `/工具名 参数`，再尝试工具的 `matches(request)`。自然语言精确匹配会把整句作为参数，多个匹配会要求用户指定。ASK 模式逐项确认，CHANGES 下明确的只读命令直接执行。写操作需要批准。
-- 如果配置 `AGENT_MODEL_TOOLS=true`，已选择模型、未附文件且本地没有匹配的普通文本请求可先进入模型筛选。只向模型发送本次请求及本用户可用、明确提供 `modelDescription()` 的工具说明。每轮最多提议一个工具。模型建议必须先经用户批准，回复正文和附件不会被解析成命令。供应商不支持 JSON 或模型返回无效建议时回到普通问答。审批仅限当前待处理项。
+- `category()` 和 `example()` 提供搜索分类与安全的示例参数，`modelDescription()` 为空时不对模型公开。`acceptsInput()` 默认关闭。打开后，`bindInput(prefix, data)` 默认在前缀后追加文本。资源名等目标应由前缀显式指定，在自定义绑定中校验，禁止从不可信正文提取操作指令。
+- `usesLastAnswer(request)` 可为明确引用上条回复的精确匹配启用数据绑定。`documentOutput()` 可把最终输出标记为可下载文档。参数不合法时抛出 `ChatTool.InputError` 并给出可公开的纠正提示。
 
 ## 接入宿主登录
 

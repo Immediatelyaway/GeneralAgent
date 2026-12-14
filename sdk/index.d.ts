@@ -27,18 +27,29 @@ export interface Conversation {
     description: string
     kind: 'APPROVAL' | 'QUESTION'
     tool: string
+    data?: {modelProposed?:boolean; purpose?:string; step?:number}
     options: {value:string; label:string}[]
   }
 }
 export interface Attachment { name: string; kind: 'TEXT' | 'IMAGE' | 'FILE'; content: string }
+export interface CatalogTool {
+  name:string
+  label:string
+  readOnly:boolean
+  category:string
+  description:string
+  example:string
+  acceptsInput:boolean
+}
 export interface AgentClient {
   session(): Promise<{id:string; preferences:Record<string, unknown>}>
-  tools(): Promise<{name:string; label:string; readOnly:boolean}[]>
+  tools(): Promise<CatalogTool[]>
   models(): Promise<{id:string; name:string; provider:string; vision:boolean}[]>
   listChats(query?: string): Promise<Chat[]>
   createChat(settings?: Partial<Omit<Chat,'id'|'updatedAt'|'busy'>>): Promise<Chat>
   chat(chatId: string, signal?: AbortSignal): Promise<Conversation>
   send(chatId: string, text: string, attachments?: Attachment[]): Promise<Conversation>
+  flow(chatId: string, steps: {name:string; argument?:string}[], attachments?:Attachment[]): Promise<Conversation>
   resolve(chatId: string, pendingId: string, decision: string): Promise<Conversation>
   cancel(taskId: string): Promise<Record<string, unknown>>
   eventsUrl(taskId: string): string

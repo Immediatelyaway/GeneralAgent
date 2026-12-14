@@ -7,7 +7,6 @@ import io.generalagent.task.TaskExecution;
 import io.generalagent.task.TaskHandler;
 import io.generalagent.task.TaskService;
 import java.util.*;
-import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
@@ -45,22 +44,8 @@ class ChatWorker implements TaskHandler {
                 WHERE c.user_id=? AND c.id=? AND m.role='USER' ORDER BY m.id DESC LIMIT 1
                 """).params(user,chat).query(String.class).single().strip();
         boolean document=request.startsWith("/doc ") || request.equals("/doc");
-        var available = tools.forUser(user);
-        var matches = run.decision()!=null || request.startsWith("/") ? List.<ChatTool>of()
-                : available.stream().filter(t -> t.matches(request)).toList();
-        if (run.decision()!=null || (!document && request.startsWith("/"))) {
-            execution.atomic(() -> command(user,chat,run,request,false));
-        } else if (!document && matches.size()==1) {
-            execution.atomic(() -> command(user,chat,run,"/"+matches.getFirst().name()+" "+request,false));
-        } else if (!document && matches.size()>1) {
-            execution.atomic(() -> finish(user,chat,run,"匹配到多个工具，请用 / 加工具名指定一个。"));
-        } else {
-            try {
-                String proposal = document ? null : selector.propose(execution,run,request,available);
-                if (proposal != null) {
-                    execution.atomic(() -> command(user,chat,run,proposal,true));
-                    return json.createObjectNode();
-                }
+        try {
+            if (!new ToolHarness(execution,run,store,tools,selector,json).handle(request)) {
                 var answer=respond(execution,run,request,document);
                 if (document) {
                     var details=json.createObjectNode();
@@ -68,39 +53,11 @@ class ChatWorker implements TaskHandler {
                     var message=new AgentChatStore.Output("ASSISTANT","文档已生成。",details);
                     execution.atomic(() -> store.finish(user,chat,run.token(),List.of(message),null));
                 } else execution.atomic(() -> finish(user,chat,run,answer));
-            } catch (ApiException failure) {
-                execution.atomic(() -> finish(user,chat,run,failure.getMessage()));
             }
+        } catch (ApiException failure) {
+            execution.atomic(() -> finish(user,chat,run,failure.getMessage()));
         }
         return json.createObjectNode();
-    }
-
-    private void command(long user,long chat,AgentChatStore.Run run,String request,boolean proposed) {
-        boolean resume=run.decision()!=null;
-        if (!resume && request.length()>4000) {
-            finish(user,chat,run,"工具命令过长，请缩短至 4000 字以内。");
-            return;
-        }
-        var parts=(resume ? "" : request.substring(1)).split("\\s+",2);
-        String name=resume ? run.payload().path("command").asText() : parts[0];
-        String argument=resume ? run.payload().path("argument").asText() : parts.length==2 ? parts[1] : "";
-        var tool=tools.find(user,name);
-        if (tool==null) {
-            finish(user,chat,run,"可用命令 "+tools.forUser(user).stream().map(t -> "/"+t.name()).collect(Collectors.joining("、")));
-        } else if (resume && !"approve".equals(run.decision())) {
-            finish(user,chat,run,"已取消操作。");
-        } else if (!resume && (proposed || !tool.readOnly() || "ASK".equals(run.chat().approval()))) {
-            var pending=new AgentChatStore.PendingInput("APPROVAL",name,proposed ? "确认模型建议的操作" : tool.label(),request,
-                    List.of(new AgentChatStore.Option("decline","取消"),new AgentChatStore.Option("approve","批准")),
-                    json.createObjectNode().put("command",name).put("argument",argument));
-            store.finish(user,chat,run.token(),List.of(),pending);
-        } else {
-            String result = tool.execute(user,argument);
-            var metadata = json.createObjectNode().put("name",name).put("readOnly",tool.readOnly());
-            var trace = new AgentChatStore.Output("TOOL",tool.label(),metadata);
-            var reply = new AgentChatStore.Output("ASSISTANT",result,null);
-            store.finish(user,chat,run.token(),List.of(trace,reply),null);
-        }
     }
 
     private String respond(TaskExecution execution,AgentChatStore.Run run,String request,boolean document) {

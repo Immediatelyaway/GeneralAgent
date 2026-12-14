@@ -22,3 +22,14 @@ await client.send(chat.id, '/time')
 const state = await client.wait(chat.id)
 if (state.pending) console.log('等待用户确认', state.pending)
 else console.log(state.messages.at(-1).text)
+
+// Two read-only steps. The server treats the attachment as data, never as a command.
+if (!state.pending) {
+  await client.flow(chat.id, [
+    {name:'column', argument:'金额 @file'},
+    {name:'stats'}
+  ], [{kind:'TEXT', name:'items.csv', content:'项目,金额\n书,45\n笔,5'}])
+  const result = await client.wait(chat.id)
+  if (result.pending) console.log('等待用户输入', result.pending)
+  else console.log(result.messages.at(-1).text)
+}

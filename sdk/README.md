@@ -22,3 +22,18 @@ if (result.pending) {
 - 浏览器可通过 `new EventSource(client.eventsUrl(activeTaskId))` 接收流式增量。结束时关闭连接，再读取会话快照。
 - 登录由宿主负责。浏览器使用同源会话；其他运行环境请通过 `createAgentClient({baseUrl, fetch})` 传入为当前用户维护登录态和 Cookie 的 fetch 函数。参照[本机 Node 演示](../examples/node.mjs)。禁止跨账户共享 Cookie 或在网页中写入服务端秘密。
 - 请求失败抛出 `AgentError`，可检查 `status`、`code`、`requestId`。详见[类型声明](index.d.ts)。
+
+## 提交组合流程
+
+`flow` 与 `send` 使用同一个会话和提交端点。下面的两步会从 CSV 提取金额并计算统计值。
+
+```js
+await client.flow(chat.id, [
+  {name:'column', argument:'金额 @file'},
+  {name:'stats'}
+], [{kind:'TEXT', name:'items.csv', content:'项目,金额\n书,45\n笔,5'}])
+const report = await client.wait(chat.id)
+console.log(report.pending ?? report.messages.at(-1))
+```
+
+通过 `tools()` 取得当前用户可用工具，组合 2 至 6 步。后续工具必须支持 `acceptsInput`，写操作只能是最后一步。包含 `|>` 的原始文本请作为附件传入。遇到 `QUESTION` 向用户展示问题，调用 `resolve` 传入用户回答。审批和澄清后都应再次等待并检查 `pending`，直到任务完成。详见[多步任务与审批](../docs/integration.md#多步任务与审批)。

@@ -9,6 +9,8 @@ import UiDialog from '../../components/UiDialog.vue'
 import UiSelect from '../../components/UiSelect.vue'
 import { useNotices } from '../../stores/notices'
 import { useSession } from '../../stores/session'
+import AgentToolbox from './AgentToolbox.vue'
+import type { CatalogTool } from './toolbox'
 import AgentComposer from './AgentComposer.vue'
 import AgentProgress from './AgentProgress.vue'
 import { quickActions } from './actions'
@@ -55,7 +57,9 @@ const managing = ref(false)
 const deleting = ref(false)
 const titleEdit = ref('')
 const groupEdit = ref('')
-const tools = ref<{name:string; label:string; readOnly:boolean}[]>([])
+const tools = ref<CatalogTool[]>([])
+const toolboxOpen = ref(false)
+const stopping = ref(false)
 let interval: number | undefined
 let stream: EventSource | undefined
 let request: AbortController | undefined
@@ -150,6 +154,7 @@ async function refresh(reset = false) {
   }
 }
 watch(chatId, () => {
+  toolboxOpen.value=false
   request?.abort()
   clearRefresh()
   readToken++
@@ -190,6 +195,31 @@ function prefill(action: { prompt: string; pickFile?: boolean }) {
   draft.value=action.prompt
   void nextTick(()=>composer.value?.focus())
   if (action.pickFile) composer.value?.pick()
+}
+function insertTool(tool:CatalogTool) {
+  const existing=draft.value.trim()
+  const keep=existing && !/^\/\w*$/.test(existing)
+  if (keep && tool.name==='flow') {
+    notices.show('请先保存或清空草稿，再选组合流程。')
+    return
+  }
+  const input=keep ? existing : tool.acceptsInput && files.value.length===1 && !['write','column'].includes(tool.name)
+    ? '@file' : tool.example || ''
+  draft.value='/'+tool.name+' '+input
+  requestAnimationFrame(()=>composer.value?.focus(keep ? undefined : input))
+  if (!files.value.length && (input.endsWith('@file') || input.includes('@file |>'))) {
+    notices.show('请用 + 添加一个附件，再发送命令。')
+  }
+}
+async function stopTask() {
+  const id=detail.value?.activeTaskId
+  if (!id || stopping.value) return
+  stopping.value=true
+  try {
+    await api('/tasks/'+id+'/cancel',{method:'POST'})
+    if (detail.value?.activeTaskId===id) schedule(50)
+  } catch (error) { notices.failed(error) }
+  finally { stopping.value=false }
 }
 async function send() {
   if (!canSend.value) return
@@ -373,14 +403,16 @@ async function favoriteChat() {
         <div v-if="failed" class="agent-inline-error" role="alert"><CircleAlert :size="16" /> {{ failed }} <button type="button" class="bare-link" @click="refresh()">重试</button></div>
 
         <AgentThread v-if="detail?.messages.length" :messages="detail.messages" :chat-id="chatId" :pending="!!pending" @branch="openBranch" :working="detail.chat.busy" :partial="partial" />
-        <AgentProgress v-if="(detail?.chat.busy || (!detail && active)) && !tailActivity && !partial" />
+        <AgentProgress v-if="(detail?.chat.busy || (!detail && active)) && !partial">{{ tailActivity ? '正在核对工具结果' : '正在处理任务' }}</AgentProgress>
 
         <section v-if="pending" class="agent-prompt" aria-label="待你处理">
           <div class="agent-prompt-title">
             <component :is="pending.kind==='APPROVAL' ? ShieldCheck : BookOpenText" :size="18" aria-hidden="true" />
             <h2>{{ pending.title }}</h2>
           </div>
-          <p v-if="pending.description">{{ pending.description }}</p>
+          <p v-if="pending.data?.modelProposed && pending.data?.purpose">{{ pending.data.purpose }}</p>
+          <p v-if="pending.description" dir="auto" class="operation-preview">{{ pending.description }}</p>
+          <small v-if="pending.data?.modelProposed" class="muted">{{pending.kind==='QUESTION' ? '回答会发送给所选模型，请勿提供密码或密钥。' : '模型建议的操作。批准后会执行此步骤，结果可能发送给所选模型以继续任务。'}}</small>
           <div v-if="pending.options?.length" class="agent-prompt-actions">
             <UiButton v-for="option in pending.options" :key="option.value" :variant="option.value==='approve' ? 'primary' : 'default'"
               :disabled="active" @click="resolve(option.value)">{{ option.label }}</UiButton>
@@ -391,7 +423,7 @@ async function favoriteChat() {
           </div>
           <form v-else class="agent-answer" @submit.prevent="resolve(question)">
             <input v-model="question" required maxlength="2000" aria-label="回答智能体" placeholder="输入回答" />
-            <UiButton :disabled="active" @click="resolve('decline')">跳过</UiButton>
+            <UiButton type="button" :disabled="active" @click="resolve('decline')">停止</UiButton>
             <UiButton type="submit" variant="primary" :disabled="active || !question.trim()">提交回答</UiButton>
           </form>
         </section>
@@ -409,6 +441,7 @@ async function favoriteChat() {
         附带当前页面内容（{{ context.length }} 字）
       </label>
       <AgentComposer ref="composer" v-model:draft="draft" :model-id="modelSelection" :approval="approval" :strength="strength" :files="files"
+        :has-tools="!!tools.length" @toolbox="toolboxOpen=true" :can-stop="!!(detail?.activeTaskId && detail.chat.busy)" @stop="stopTask"
         :models="store.models" :working="active || detail?.chat.busy || loading" :blocked="!!pending || !!failed" :can-send="canSend" :landing="showWelcome"
         @update:model-id="setModel" @update:approval="approval=$event; setApproval($event)"
         @update:strength="setStrength" @attach="attach" @clear="files=[]; operationError=''" @remove="files.splice($event,1)" @send="send" />
@@ -418,15 +451,15 @@ async function favoriteChat() {
             <component :is="action.icon" :size="17" aria-hidden="true" />
             {{ action.title }}
           </button>
-          <button v-for="tool in tools" :key="tool.name" type="button"
-            :title="'/'+tool.name+(tool.readOnly ? ' · 只读' : ' · 需要确认')" @click="prefill({prompt:'/'+tool.name+' '})">
-            <Workflow :size="17" aria-hidden="true" /> {{ tool.label }}
+          <button v-if="tools.length" type="button" @click="toolboxOpen=true">
+            <Workflow :size="17" aria-hidden="true"/> 工具箱 · {{ tools.length }}
           </button>
         </div>
       </section>
     </footer>
   </section>
 
+  <AgentToolbox v-model="toolboxOpen" :tools="tools" :draft="draft" @insert="insertTool" />
   <UiDialog v-model="managing" :busy="active" :title="deleting ? '删除聊天' : '整理聊天'">
     <template v-if="deleting">
       <p>删除「{{ detail?.chat.title }}」及其消息记录？删除后无法恢复。</p>
@@ -480,6 +513,7 @@ async function favoriteChat() {
 .agent-prompt-title svg { flex:none; }
 .agent-prompt-title h2 { font-size:.94rem; margin:0; }
 .agent-prompt p { white-space:pre-wrap; overflow-wrap:anywhere; margin:5px 0; }
+.operation-preview { max-height:32dvh; overflow:auto; unicode-bidi:plaintext; }
 .agent-prompt-actions,.agent-answer { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:9px; }
 .agent-answer input { flex:1; min-width:140px; }
 .agent-composer-note { margin:0 0 5px; }

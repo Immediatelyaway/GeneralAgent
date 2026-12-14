@@ -55,6 +55,21 @@ export function createAgentClient({baseUrl = '/api/v1', fetch: send = globalThis
     send: (chatId, text, attachments = []) => request(path(chatId) + '/turns', {
       method:'POST', body:{text, attachments}
     }),
+    flow(chatId, steps, attachments = []) {
+      if (!Array.isArray(steps) || steps.length < 2 || steps.length > 6)
+        throw new TypeError('Expected 2 to 6 steps')
+      const commands = Array.from(steps, step => {
+        if (typeof step?.name !== 'string' || !/^[a-z][a-z0-9_]{0,39}$/.test(step.name))
+          throw new TypeError('Invalid tool name')
+        const argument = step.argument ?? ''
+        if (typeof argument !== 'string' || argument.includes('|>'))
+          throw new TypeError('Pass data containing |> as a text attachment')
+        return ('/' + step.name + ' ' + argument).trimEnd()
+      })
+      return request(path(chatId) + '/turns', {
+        method:'POST', body:{text:'/flow ' + commands.join(' |> '), attachments}
+      })
+    },
     resolve: (chatId, pendingId, decision) => request(path(chatId) + '/resolve', {
       method:'POST', body:{pendingId, decision}
     }),

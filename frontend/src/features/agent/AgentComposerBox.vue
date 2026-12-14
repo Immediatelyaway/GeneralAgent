@@ -61,7 +61,7 @@ watch(draft,resize,{flush:'post'})
       :aria-label="inputLabel" :placeholder="placeholder" @keydown.enter="key" />
     <div class="agent-composer-tools">
       <slot name="tools" />
-      <button v-if="canStop" type="button" class="composer-send" aria-label="停止等待" title="停止等待" @click="emit('stop')">
+      <button v-if="canStop" type="button" class="composer-send" aria-label="停止任务" title="停止任务" @click="emit('stop')">
         <Square :size="14" fill="currentColor" aria-hidden="true" />
       </button>
       <button v-else type="submit" class="composer-send" :aria-label="submitLabel" :title="submitLabel" :disabled="!canSend || disabled">
@@ -81,5 +81,8 @@ form.agent-composer-landing > textarea { min-height:60px; }
 .agent-composer-tools { display:flex; min-width:0; gap:4px; align-items:center; }
 .composer-send { display:grid; flex:none; width:34px; height:34px; place-items:center; border-radius:50%; background:var(--accent-fill); color:var(--on-accent); }
 .composer-send:disabled { color:var(--muted); background:var(--soft); opacity:.68; }
-@media(max-width:560px) { .agent-composer-tools { flex-wrap:wrap; } }
+@media(max-width:560px) {
+  .agent-composer-tools { flex-wrap:wrap; }
+  .composer-send { margin-inline-start:auto; }
+}
 </style>

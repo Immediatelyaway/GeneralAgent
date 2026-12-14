@@ -358,6 +358,16 @@ public class AgentChatStore {
         insertMessage(id, message.role(), boundedOutput(message.text()), message.details(), List.of());
     }
 
+    String lastAnswer(long user,long id) {
+        return jdbc.sql("""
+                SELECT COALESCE(m.details->>'$.document.markdown',m.text)
+                FROM agent_chat_message m JOIN agent_chat c ON m.chat_id=c.id
+                WHERE c.user_id=? AND m.chat_id=? AND m.role='ASSISTANT'
+                ORDER BY m.id DESC LIMIT 1
+                """).params(user,id).query(String.class).optional()
+                .orElseThrow(()->new ChatTool.InputError("当前聊天还没有可引用的回答。"));
+    }
+
     private List<History> history(long id) {
         return jdbc.sql("""
                 SELECT role,text,details FROM (
@@ -421,6 +431,10 @@ public class AgentChatStore {
                     String kind = rs.getString("kind");
                     var payload = parse(rs.getString("payload"));
                     var data = json.createObjectNode();
+                    if (payload.has("goal")) {
+                        data.put("modelProposed",true).put("purpose",payload.path("purpose").asText())
+                            .put("step",payload.path("observations").size()+1);
+                    }
                     return new StoredPending(new Pending(rs.getString("id"), kind,
                             rs.getString("tool"), rs.getString("title"), rs.getString("description"),
                             decode(rs.getString("options"), new TypeReference<List<Option>>() {}), data), payload,

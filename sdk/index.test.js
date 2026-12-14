@@ -43,3 +43,17 @@ test('a timeout also stops an in-flight read', async () => {
   }})
   await assert.rejects(api.wait('2',{timeoutMs:5}),{name:'TimeoutError'})
 })
+test('flow serializes steps without interpreting attachments and rejects command injection',async()=>{
+  const calls=[]
+  const api=createAgentClient({fetch:async (url,opts)=>{
+    if(url.endsWith('/csrf')) return Response.json({data:{headerName:'X-CSRF',token:'1'}})
+    calls.push(JSON.parse(opts.body))
+    return Response.json({data:{ok:true}})
+  }})
+  const files=[{name:'raw.txt',kind:'TEXT',content:'test |> /note data'}]
+  await api.flow('42',[{name:'unique',argument:'@file'},{name:'sort'}],files)
+  assert.deepEqual(calls,[{text:'/flow /unique @file |> /sort',attachments:files}])
+  assert.throws(()=>api.flow('42',[{name:'unique',argument:'x |> /time'},{name:'sort'}]))
+  assert.throws(()=>api.flow('42',[{name:'column'},{name:'x /other'}]))
+  assert.equal(calls.length,1)
+})

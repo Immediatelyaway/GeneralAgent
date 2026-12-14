@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useSession } from '../../stores/session'
 import type {AgentFile} from './agentFiles'
-import { Plus, ShieldCheck, X } from 'lucide-vue-next'
+import { Plus, ShieldCheck, Wrench, X } from 'lucide-vue-next'
 import UiSelect from '../../components/UiSelect.vue'
 import AgentComposerBox from './AgentComposerBox.vue'
 import AgentAttachmentPreview from './AgentAttachmentPreview.vue'
@@ -17,12 +17,14 @@ const props = defineProps<{
   blocked?: boolean
   canSend?: boolean
   landing?: boolean
+  hasTools?: boolean
+  canStop?: boolean
 }>()
 const draft = defineModel<string>('draft',{required:true})
 const modelId = defineModel<string>('modelId',{required:true})
 const approval = defineModel<Approval>('approval',{required:true})
 const strength = defineModel<ChatStrength>('strength',{required:true})
-const emit = defineEmits<{ attach: [files: File[]]; remove: [index: number]; send: []; clear: [] }>()
+const emit = defineEmits<{ attach: [files: File[]]; remove: [index: number]; send: []; clear: []; toolbox: []; stop: [] }>()
 function pick() {
   picker.value?.click()
 }
@@ -53,7 +55,7 @@ function drop(event: DragEvent) {
 </script>
 
 <template>
-  <AgentComposerBox ref="box" :data-agent-account="session.user?.id" v-model="draft" :landing="landing" aria-label="智能体消息" :can-send="canSend"
+  <AgentComposerBox ref="box" :data-agent-account="session.user?.id" v-model="draft" :landing="landing" aria-label="智能体消息" :can-send="canSend" :can-stop="canStop" @stop="emit('stop')"
     :disabled="blocked || working" @send="emit('send')" @dragover.prevent @drop.prevent="drop"
     :placeholder="blocked ? '请先处理上方的待确认事项' : '输入消息或添加附件'">
     <template #context>
@@ -71,6 +73,7 @@ function drop(event: DragEvent) {
     </template>
     <template #tools>
       <button type="button" class="composer-attach" aria-label="添加聊天附件" title="添加附件" :disabled="blocked || working" @click="pick"><Plus :size="20" /></button>
+      <button v-if="hasTools" type="button" class="composer-attach" aria-label="工具箱" title="工具箱" :disabled="working || blocked" @click="emit('toolbox')"><Wrench :size="17"/></button>
       <input ref="picker" type="file" hidden multiple @change="handleFiles" />
       <div class="composer-approval">
         <ShieldCheck :size="15" aria-hidden="true" />
@@ -104,5 +107,10 @@ function drop(event: DragEvent) {
 .agent-composer-files li { display:flex; align-items:center; gap:2px; min-width:0; max-width:min(100%,295px); background:var(--soft); border-radius:8px; }
 .agent-composer-files li > button:last-child { display:grid; flex:none; color:var(--muted); place-items:center; width:24px; height:24px; margin-inline-end:3px; border-radius:6px; }
 .agent-composer-files li > button:last-child:hover { background:var(--hover); color:var(--text); }
-@media(max-width:560px) { .composer-approval > svg { display:none; } }
+@media(max-width:560px) {
+  .composer-approval > svg { display:none; }
+  .composer-model { flex:1; display:flex; justify-content:flex-end; }
+  .composer-model :deep(.chat-strength-trigger) { max-width:100%; }
+  .composer-model :deep(.strength-pill) { display:none; }
+}
 </style>
