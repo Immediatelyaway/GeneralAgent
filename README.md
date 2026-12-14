@@ -58,6 +58,12 @@ npm run dev
 
 开启 [模型调度](docs/integration.md#多步任务与审批) 后，选择模型并试试「找出整理周报的待办，确认是哪一条后标记完成」。也可以附一份 CSV，要求「统计金额列的合计和中位数」。模型可根据已批准步骤的结果继续选择工具或询问缺少的信息。步骤结果可能发给所选模型。停止任务不会撤销已完成的写入。
 
+### 计划与 Codex 调度
+
+在聊天里试试 `/flow /calc 22+8 |> /todo 整理清单`。执行计划会显示已完成、当前和待执行的步骤。批准前可查看实际写入内容，刷新后可以继续，结束后展开用时可查看记录。模型调度每轮最多 12 次操作和澄清，支持写入后再查询核实。
+
+本机还可显式使用 `/codex 帮我找出周报待办并核对完成情况`。此入口使用独立的 Codex CLI 和 OpenAI API 凭据。启用后会把本轮目标、工具目录、澄清和继续任务所需的工具记录发送给 OpenAI，可能产生 API 费用。普通模型和本地组合流程可独立使用。详见 [Codex 接入和测试](docs/integration.md#原生-codex-调度)。
+
 ## macOS 桌面版
 
 桌面客户端使用系统 WebKit，和网页版共用本机的账户、会话和模型配置。需要上面的后端环境、运行中的 Docker 和 Xcode 命令行工具。首次构建或代码更新后，在仓库根目录执行下列命令。请先停止旧版后端。
@@ -91,6 +97,8 @@ sh desktop/build.sh
 | `AI_LOCAL_OLLAMA_URL` | 可选，例如 `http://127.0.0.1:11434/v1`。地址从服务端访问 |
 | `AI_ALLOWED_PRIVATE_HOSTS` | 私网模型服务的主机白名单，只在明确需要时配置 |
 | `AGENT_MODEL_TOOLS` | 默认为 false。打开后可让模型按步骤选择工具、澄清及汇总。每个模型提议的操作均须审批，多步调度会增加模型调用 |
+| `AGENT_CODEX_BIN`、`AGENT_CODEX_API_KEY` | 均为可选。设置可信的 Codex 可执行文件绝对路径和独立的 OpenAI API 密钥，供本机演示账户显式使用 `/codex`。宿主模式禁用 |
+| `AGENT_CODEX_MODEL` | 可选的原生 Codex 模型标识，留空使用 CLI 默认值 |
 | `SPRING_PROFILES_ACTIVE=host` | 禁用演示用户，启用宿主提供的 [HostSecurity](backend/src/main/java/io/generalagent/HostSecurity.java) |
 
 本机演示默认使用 HTTP Basic，服务端只监听 127.0.0.1:8180。生产环境请配置宿主身份、专用数据存储、HTTPS 和同源 API 代理，避免把演示账户暴露到公网。前端构建产物位于 `frontend/dist`，需提供路由回退以及支持流式输出的代理。

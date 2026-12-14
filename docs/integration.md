@@ -45,7 +45,7 @@ onMounted(() => session.load().catch(() => { failed.value = true }))
 
 | 请求 | 作用 |
 | --- | --- |
-| GET `/agent/session` | 获取当前用户及偏好 |
+| GET `/agent/session` | 获取当前用户、偏好与本机原生调度开关 codexAvailable |
 | GET `/agent/tools` | 查询当前账户可见的工具，返回 name、label、readOnly、category、description、example、acceptsInput |
 | GET `/agent/models` | 从 items 选取有权限的文本模型，vision 表示图像能力 |
 | POST `/agent/chats` | 用 `{"title":"工单咨询","approval":"CHANGES"}` 创建聊天，需要问答时另传 modelId |
@@ -64,10 +64,27 @@ onMounted(() => session.load().catch(() => { failed.value = true }))
 ## 多步任务与审批
 
 - 组合命令通过现有 `/turns` 提交。`/flow /column 金额 @file |> /stats |> /note 本月统计` 将单个附件中的金额列交给统计工具，最后请求保存笔记。各步用两侧带空白的 `|>` 分开。先解析 2 至 6 个命令，再绑定数据。首步可在末尾使用 `@file` 或 `@last`，后续各步自动接收上一项输出。附件、历史回答和工具结果只作为数据。写操作只能放在最后一步。执行出错即停止该组合。
-- `AGENT_MODEL_TOOLS=true` 时，已选模型、未命中本地命令的请求可以进入调度。支持纯文本或单个文本类附件，图片或多附件请求仍走普通问答。模型接收本次目标、强度、已授权并提供 `modelDescription()` 的工具说明和示例，以及本次已完成步骤的参数、结果摘要和澄清记录。工具结果最多反馈 4000 字符。模型可用 `@previous` 引用上一项成功且未截断的输出。工具调用和澄清合计最多 6 步。不可用的 JSON 提议允许纠正一次，首轮无法规划时回到普通问答，后续无法规划或重复提议时停止。
+- `AGENT_MODEL_TOOLS=true` 时，已选模型、未命中本地命令的请求可以进入调度。支持纯文本或单个文本类附件，图片或多附件请求仍走普通问答。模型接收本次目标、强度、已授权并提供 `modelDescription()` 的工具说明和示例，以及本次已完成步骤的参数、结果摘要和澄清记录。工具结果最多反馈 4000 字符。模型可用 `@previous` 引用上一项成功且未截断的输出。工具调用和澄清合计最多 12 步。不可用的 JSON 提议允许纠正一次，普通模型首轮无法规划时回到普通问答，后续无法规划或重复提议时停止。成功写入后允许再次发起相同查询来验证结果。
 - 对于单个附件，调度器先提供文件类型提示。首个工具须支持只读输入并使用 `@file`，审批显示命令和附件名。批准后服务端才将附件绑定到工具，最多 60000 字符。模型后续能看到工具返回的内容。普通问答和未能规划而回到问答的情况仍按原有方式将附件发往模型。敏感数据请使用明确的本地组合命令，并注意聊天历史的可见范围。
 - `pending.kind` 为 `APPROVAL` 时，向用户展示完整的 `description` 和可选项。`pending.data.modelProposed` 为真时同时展示 `purpose`、`step`，说明结果可能发往所选模型。模型提出的每一步都要审批。`QUESTION` 时展示问题并收集回答。`/resolve` 的 `decision` 为批准选项值、澄清文本或 `decline`。每次处理后重新等候，可能连续出现多次待处理项。
 - 除上述附件引用外，审批命令含展开后的参数最多 4000 字符。支持输入且可直接执行的只读工具上限为 60000 字符，工具可另设限制。`TOOL` 消息的 `details` 包含 `name`、`readOnly`、`step`、`stage`、`elapsedMs`、`result` 及 `truncated`。订阅方可在 `AGENT_CHAT_CHANGED` 后重取快照。服务端保存执行记录和检查点，遇到已记录的中断步骤将停止重放。外部写入仍需宿主保证幂等性。
+
+### 执行计划与恢复
+
+`pending.data.plan` 与 `TOOL` 消息中的 `details.plan` 是计划快照。每项包含 `step` 和 `status`，状态使用 `pending`、`in_progress`、`completed`。最多一项为当前步骤。前端可订阅当前任务的 `AGENT_PLAN_UPDATED`，用 `payload.plan` 替换计划，断线后重新读取会话。`pending.data.choices` 仅为澄清问题提供建议，保留自由输入。选中后需要用户提交。审批只能提交服务端给出的选项。
+
+调度器可在提议中附加 `next`（最多五个后续目标）或在问题中附加 `choices`（两到三个候选回答）。服务端根据实际结果推进状态。旧记录在发给模型时缩短至每字段 600 字符，保留最近两条记录和数据绑定所需的原始结果。`@previous` 取最近一次工具结果，忽略中间的澄清。
+
+服务端使用 `callId` 关联步骤和检查点。工作进程中断后，如果同一任务重新领取，且原审批、调度配置、可用工具及最后执行记录均能核对，模型可以从已保存的结果继续规划。无法核对、普通组合命令中断或任务主动取消时不会自动重放已记录的操作。外部写入在记录提交前中断仍需宿主做幂等处理。
+
+### 原生 Codex 调度
+
+仅用于本机演示用户。普通模型由 `AGENT_MODEL_TOOLS` 控制，原生入口独立启用。参考了用户提供的 OpenAI Codex 源码中的 `codex-rs/core/src/session/turn.rs`、`codex-rs/protocol/src/plan_tool.rs`、`codex-rs/core/src/tools/handlers/plan_spec.rs` 及 `sdk/typescript/src/exec.ts`。这里采用独立实现的 Java 调度层和 CLI 进程适配器。仓库不内置 Codex 源码或二进制。
+
+1. 在启动后端的环境中设置 `AGENT_CODEX_BIN` 为可信的原生可执行文件绝对路径，`AGENT_CODEX_API_KEY` 由本机秘密管理方式提供。可选 `AGENT_CODEX_MODEL`。重启服务后读取 `GET /agent/session`，仅在 `codexAvailable` 为真时显示该入口。该字段检查本地配置，不验证密钥额度。
+2. 通过 `/turns` 提交 `/codex 任务目标`，也可用 [SDK 示例](../examples/codex.mjs)。只接收单个文本类附件。请求与工具目录、后续澄清和必要的执行记录经 CLI 发往 OpenAI Responses 接口。每次规划启动独立临时会话，单次限时 90 秒。不复用桌面登录，费用不进入普通模型用量统计。缺少配置或原生调用失败时不会转交其他模型。
+3. `CodexPlanner` 通过标准输入传入目标，从 JSONL 读取完成事件，仅采纳完整轮次的最终回答。使用临时工作目录和独立的 `CODEX_HOME`，只读模式，关闭 shell、联网搜索、应用和多智能体。CLI 只负责返回决策。`pending.data.planner` 为 `codex` 时，审批界面应向用户说明数据流向。所有 GeneralAgent 工具都经过已有的权限校验和逐步审批。
+4. 用 `GA_TEST_CODEX="$(command -v codex)" mvn test` 在 backend 目录启用真实 CLI 协议测试。测试使用本地模拟 Responses 服务和临时凭据。测试版本为 Codex CLI 0.177.3。
 
 ## 添加业务工具
 
@@ -94,7 +111,7 @@ public class CountCharacters implements ChatTool {
 }
 ```
 
-- 工具名使用小写字母开头，后续可用小写字母、数字和下划线，总长最多 40，`doc` 和 `flow` 为保留名。重名会在启动时被拒绝。
+- 工具名使用小写字母开头，后续可用小写字母、数字和下划线，总长最多 40，`doc`、`flow` 和 `codex` 为保留名。重名会在启动时被拒绝。
 - 默认按写操作处理。可覆写 `availableTo(long userId)` 控制可见性，执行和恢复审批时会重新校验。工具内部仍需校验具体资源归属和参数。对外部写入设置超时、幂等键和审计，不要把用户参数拼接为命令。
 - 先解析 `/工具名 参数`，再尝试工具的 `matches(request)`。自然语言精确匹配会把整句作为参数，多个匹配会要求用户指定。ASK 模式逐项确认，CHANGES 下明确的只读命令直接执行。写操作需要批准。
 - `category()` 和 `example()` 提供搜索分类与安全的示例参数，`modelDescription()` 为空时不对模型公开。`acceptsInput()` 默认关闭。打开后，`bindInput(prefix, data)` 默认在前缀后追加文本。资源名等目标应由前缀显式指定，在自定义绑定中校验，禁止从不可信正文提取操作指令。

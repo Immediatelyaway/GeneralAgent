@@ -11,7 +11,8 @@ import static io.generalagent.ai.ChatTool.InputError;
 
 /** One instance per task lease. Only server-created pending state can resume an action. */
 final class ToolHarness {
-    private static final int LIMIT=6;
+    static final int MODEL_LIMIT=12;
+    private static final int FLOW_LIMIT=6;
     private final TaskExecution execution;
     private final Run run;
     private final AgentChatStore store;
@@ -39,12 +40,21 @@ final class ToolHarness {
     /** false delegates ordinary conversation and documents to the streaming responder. */
     boolean handle(String text) {
         try {
-            if (execution.checkpoint().path("executed").asBoolean()) {
-                finish("任务中断，已执行的步骤不会重放。请展开工具记录核对结果。");
+            var checkpoint=execution.checkpoint();
+            if (checkpoint.path("executed").asBoolean()) {
+                if (!restore(checkpoint.path("callId").asText("")))
+                    finish("任务中断，已执行的步骤不会重放。请展开工具记录核对结果。");
             } else if (run.decision()!=null) {
                 resume();
             } else if (text.equals("/doc") || text.startsWith("/doc ")) {
                 return false;
+            } else if (text.equals("/codex") || text.startsWith("/codex ")) {
+                if (!selector.available(user,true)) throw new InputError("本机未启用 Codex，请配置独立的 CLI 路径和 API 密钥。");
+                if (text.length()==6) throw new InputError("请在 /codex 后输入要完成的任务。");
+                if (run.attachments().size()>1 || run.attachments().stream().anyMatch(f->"IMAGE".equals(f.kind())))
+                    throw new InputError("Codex 调度只支持单个文本类附件。");
+                state.put("goal",text.substring(6).strip()).put("codex",true);
+                plan();
             } else if (text.startsWith("/")) {
                 commands(text);
             } else {
@@ -64,16 +74,43 @@ final class ToolHarness {
 
     private boolean planning() { return state.has("goal"); }
 
+    private boolean nativeMode() { return state.path("codex").asBoolean(); }
+
+    private boolean samePlanner() {
+        return selector.available(user,nativeMode()) &&
+                (nativeMode() || Objects.equals(run.chat().modelId(),state.path("model").asText()));
+    }
+
+    // A task lease may expire after a write has committed but before the next sampling request.
+    // Rebuild only from this run's matching, persisted tool receipt. Never replay the action.
+    private boolean restore(String callId) {
+        if (callId.isEmpty() || !planning() || !"approve".equals(run.decision()) || !samePlanner()) return false;
+        if (run.history().isEmpty()) return false;
+        var last=run.history().getLast();
+        var meta=last.details();
+        if (meta==null || !last.role().equals("TOOL") || !callId.equals(meta.path("callId").asText())
+                || !meta.path("name").asText().equals(state.path("command").asText())) return false;
+        require(state.path("command").asText());
+        boolean ok="COMPLETE".equals(meta.path("stage").asText());
+        if (!meta.path("followUp").asBoolean()) return false;
+        state.put("step",meta.path("step").asInt());
+        TaskPlan.record(state,ok);
+        observe(callId,"/"+state.path("command").asText()+" "+state.path("argument").asText(),
+                ok,meta.path("result").asText(),meta.path("truncated").asBoolean());
+        return true;
+    }
+
     private void resume() {
         if (run.decision().equals("decline")) {
             finish(state.path("step").asInt()==0?"已取消操作。":"已停止后续步骤。已完成的操作仍然保留。");
             return;
         }
-        if (planning() && (!selector.enabled() || !Objects.equals(run.chat().modelId(),state.path("model").asText()))) {
+        if (planning() && !samePlanner()) {
             finish("模型或工具配置已更改，请重新发起任务。");
             return;
         }
         if (state.has("question")) {
+            state.remove("choices");
             evidence.addObject().put("question",state.remove("question").asText()).put("answer",run.decision());
             plan();
         } else if (run.decision().equals("approve")) {
@@ -82,47 +119,66 @@ final class ToolHarness {
     }
 
     private boolean plan() {
-        if (evidence.size()>=LIMIT) {
-            finish("已达 "+LIMIT+" 步上限，停止后续操作。\n"+lastResult());
+        if (evidence.size()>=MODEL_LIMIT) {
+            finish("已达 "+MODEL_LIMIT+" 步上限，停止后续操作。\n"+lastResult());
             return true;
         }
         ToolSelector.Decision decision;
         try {
-            decision=selector.propose(execution,run,state.path("goal").asText(),evidence,tools.forUser(user));
+            decision=selector.propose(execution,run,state.path("goal").asText(),evidence,tools.forUser(user),nativeMode());
         } catch (ApiException failure) {
             if (evidence.isEmpty()) throw failure;
             finish("未能继续规划。上一步结果：\n"+lastResult());
             return true;
         }
         if (decision instanceof ToolSelector.Question q) {
-            if (evidence.size()+1>=LIMIT || repeated("question",q.text())) {
+            if (evidence.size()+1>=MODEL_LIMIT || repeated("question",q.text())) {
                 finish("缺少必要信息，请补充后重新发起任务。\n"+lastResult());
             } else {
                 state.remove("purpose");
                 state.put("question",q.text());
+                state.set("choices",json.valueToTree(q.choices()));
+                TaskPlan.start(state,"等待补充信息",List.of());
                 pause("QUESTION","","需要补充信息",q.text(),List.of());
             }
         } else if (decision instanceof ToolSelector.Proposal p) {
             String arg=p.argument();
             if (arg.equals("@previous") || arg.endsWith(" @previous")) {
-                var prev=evidence.path(evidence.size()-1);
+                var prev=lastTool();
                 if (!prev.path("ok").asBoolean() || prev.path("truncated").asBoolean())
                     throw new InputError("上一步没有完整可用的结果，已停止。");
                 arg=require(p.name()).bindInput(arg.substring(0,arg.length()-9).strip(),prev.path("output").asText());
             } else arg=previousAnswer(p.name(),arg);
             String command="/"+p.name()+" "+arg;
-            if (repeated("call",command)) {
+            if (duplicate(command,require(p.name()).readOnly())) {
                 finish("检测到重复步骤，已停止。\n"+lastResult());
                 return true;
             }
             state.put("fileInput",p.usesFile());
+            TaskPlan.start(state,p.purpose().isBlank()?require(p.name()).label():p.purpose(),p.next());
             state.put("more",p.more()).put("purpose",p.purpose());
             dispatch(p.name(),arg,false);
         } else if (decision instanceof ToolSelector.Answer answer) {
             finish(answer.text());
-        } else if (evidence.isEmpty()) return false;
+        } else if (evidence.isEmpty() && nativeMode()) finish("Codex 未返回可用操作，请具体描述目标或使用工具箱。");
+        else if (evidence.isEmpty()) return false;
         else finish("没有获得有效的下一步，已停止。\n"+lastResult());
         return true;
+    }
+
+    // A read may legitimately be repeated to verify a successful mutation.
+    private boolean duplicate(String command,boolean readOnly) {
+        for (int i=evidence.size()-1;i>=0;i--) {
+            var item=evidence.get(i);
+            if (command.equals(item.path("call").asText())) return true;
+            if (readOnly && item.path("mutation").asBoolean() && item.path("ok").asBoolean()) break;
+        }
+        return false;
+    }
+
+    private com.fasterxml.jackson.databind.JsonNode lastTool() {
+        for (int i=evidence.size()-1;i>=0;i--) if (evidence.get(i).has("call")) return evidence.get(i);
+        return evidence.path(-1);
     }
 
     private boolean repeated(String key,String value) {
@@ -131,7 +187,7 @@ final class ToolHarness {
     }
 
     private String lastResult() {
-        return evidence.path(evidence.size()-1).path("output").asText("尚无工具结果。");
+        return lastTool().path("output").asText("尚无工具结果。");
     }
 
     private ChatTool require(String name) {
@@ -144,7 +200,7 @@ final class ToolHarness {
     private void commands(String text) {
         boolean chain=text.equals("/flow") || text.startsWith("/flow ");
         String[] calls=chain ? text.substring(5).strip().split("(?<=\\s)\\|>(?=\\s)",-1) : new String[]{text};
-        if (chain && (calls.length<2 || calls.length>LIMIT))
+        if (chain && (calls.length<2 || calls.length>FLOW_LIMIT))
             throw new InputError("组合命令支持 2 至 6 步，示例：/flow /unique @file |> /sort");
         // Parse the user-authored workflow before substituting any file or tool output.
         var queue=state.putArray("queue");
@@ -184,6 +240,11 @@ final class ToolHarness {
         String command="/"+name+" "+arg;
         var queue=state.withArray("queue");
         if (!queue.isEmpty() && !tool.readOnly()) throw new InputError("中间步骤不再是只读工具，已停止。");
+        if (!planning() && !approved && (state.has("plan") || !queue.isEmpty())) {
+            var next=new ArrayList<String>();
+            for (var row:queue) next.add(require(row.path("name").asText()).label());
+            TaskPlan.start(state,tool.label(),next);
+        }
         boolean confirm=planning() || !tool.readOnly() || "ASK".equals(run.chat().approval());
         int maxLength=confirm || !tool.acceptsInput()?4000:60000;
         if (command.length()>maxLength)
@@ -193,7 +254,7 @@ final class ToolHarness {
             throw new InputError("工具或附件不可用，已停止。");
         if (!approved && confirm) {
             state.put("command",name).put("argument",arg);
-            String title=planning()?"第 "+(evidence.size()+1)+" 步 · "+tool.label() : tool.label();
+            String title=planning()?"第 "+(state.path("step").asInt()+1)+" 步 · "+tool.label() : tool.label();
             String preview=fromFile ? command+"\n附件 "+run.attachments().getFirst().name() : command;
             if (preview.length()>4000) throw new InputError("操作预览过长，请缩短命令。");
             pause("APPROVAL",name,AgentText.limit(title,120),preview,
@@ -204,6 +265,7 @@ final class ToolHarness {
         String input=fromFile ? bindFile(tool,arg) : arg;
         if (fromFile && input.length()+name.length()+2>60000) throw new InputError("附件内容过长，请拆分后再试。");
         var result=json.createObjectNode();
+        var callId=UUID.randomUUID().toString();
         execution.atomic(()->{
             var current=require(name);
             if (!current.readOnly() && (!approved || fromFile)) throw new InputError("操作权限发生变化，请重新确认。");
@@ -225,17 +287,22 @@ final class ToolHarness {
                     .put("stage",result.path("ok").asBoolean()?"COMPLETE":"FAILED")
                     .put("step",state.path("step").asInt()+1).put("elapsedMs",(System.nanoTime()-start)/1_000_000)
                     .put("result",AgentText.limit(output,4000)).put("truncated",output.length()>4000);
+            boolean ok=result.path("ok").asBoolean();
+            meta.put("callId",callId).put("followUp",planning() && (!ok || !current.documentOutput() && state.path("more").asBoolean()));
+            if (state.has("plan")) {
+                TaskPlan.record(state,ok);
+                meta.set("plan",state.path("plan"));
+                execution.note("AGENT_PLAN_UPDATED",json.createObjectNode().set("plan",state.path("plan")));
+            }
             store.append(user,chat,run.token(),new Output("TOOL",current.label(),meta));
             execution.note("AGENT_CHAT_CHANGED",json.createObjectNode().put("step",meta.path("step").asInt()));
-            execution.checkpoint(json.createObjectNode().put("executed",true));
+            execution.checkpoint(json.createObjectNode().put("executed",true).put("callId",callId));
         });
         String output=result.path("output").asText();
         boolean ok=result.path("ok").asBoolean();
         state.put("step",state.path("step").asInt()+1);
         if (planning() && (!ok || !tool.documentOutput() && state.path("more").asBoolean())) {
-            evidence.addObject().put("call",command).put("ok",ok).put("output",AgentText.limit(output,4000))
-                    .put("truncated",output.length()>4000);
-            plan();
+            observe(callId,command,ok,AgentText.limit(output,4000),output.length()>4000);
         } else if (ok && !queue.isEmpty()) {
             var next=queue.remove(0);
             var nextName=next.path("name").asText();
@@ -248,9 +315,19 @@ final class ToolHarness {
         } else finish(output);
     }
 
+    private void observe(String id,String command,boolean ok,String output,boolean truncated) {
+        var tool=require(state.path("command").asText());
+        evidence.addObject().put("call_id",id).put("call",command).put("ok",ok).put("output",output)
+                .put("mutation",!tool.readOnly()).put("truncated",truncated);
+        plan();
+    }
+
     private void pause(String kind,String tool,String title,String description,List<Option> options) {
         var next=new PendingInput(kind,tool,title,description,options,state);
-        execution.atomic(()->store.finish(user,chat,run.token(),List.of(),next));
+        execution.atomic(()->{
+            if (state.has("plan")) execution.note("AGENT_PLAN_UPDATED",json.createObjectNode().set("plan",state.path("plan")));
+            store.finish(user,chat,run.token(),List.of(),next);
+        });
     }
 
     private void finish(String text) {

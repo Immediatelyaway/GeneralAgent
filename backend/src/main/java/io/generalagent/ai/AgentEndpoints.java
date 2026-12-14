@@ -23,14 +23,16 @@ class AgentEndpoints {
     private final ProviderService providers;
 
     private final ToolRegistry registry;
+    private final ToolSelector selector;
 
     @GetMapping("/agent/tools")
     List<ToolRegistry.Entry> catalog(Principal principal) {
         return registry.catalog(Auth.userId(principal));
     }
 
-    AgentEndpoints(ToolRegistry registry, AgentChatStore store, TaskService tasks, JdbcClient db, ObjectMapper json, ProviderService providers) {
+    AgentEndpoints(ToolSelector selector,ToolRegistry registry, AgentChatStore store, TaskService tasks, JdbcClient db, ObjectMapper json, ProviderService providers) {
         this.registry=registry;
+        this.selector=selector;
         this.store=store;
         this.tasks=tasks;
         this.db=db;
@@ -43,7 +45,7 @@ class AgentEndpoints {
         long user=Auth.userId(principal);
         var value=db.sql("SELECT COALESCE(preferences,'{}') FROM sys_user WHERE id=?")
                 .param(user).query(String.class).single();
-        return Map.of("id", Long.toString(user), "preferences", json.readTree(value));
+        return Map.of("id", Long.toString(user), "preferences", json.readTree(value), "codexAvailable",selector.available(user,true));
     }
 
     @PatchMapping("/agent/session")

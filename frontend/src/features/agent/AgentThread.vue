@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import AgentPlan from './AgentPlan.vue'
 import AgentMarkdown from './AgentMarkdown.vue'
 import AgentMessage from './AgentMessage.vue'
 import { useReadingVoice } from '../reading/useReadingVoice'
 import AgentReplyActions from './AgentReplyActions.vue'
-import type { AgentChat, ChatMessage } from './agentChat'
+import type { AgentChat, ChatMessage, PlanStep } from './agentChat'
 
 const props = defineProps<{ messages: ChatMessage[]; chatId?: string; working?: boolean; partial?: string; label?: string; pending?:boolean }>()
 const emit=defineEmits<{branch:[AgentChat]}>()
@@ -49,11 +50,12 @@ function readReply(message:ChatMessage){
   if(!stop)voice.read(0)
 }
 const turns=computed(()=>{
-  const groups:{user?:ChatMessage;steps:ChatMessage[];answer?:ChatMessage;elapsed?:string}[]=[]
+  const groups:{user?:ChatMessage;steps:ChatMessage[];plan?:PlanStep[];answer?:ChatMessage;elapsed?:string}[]=[]
   for(const message of displayed.value){
     const newTurn=message.role==='USER' && (message.details as {phase?:string})?.phase!=='DECISION'
     if(newTurn || !groups.length)groups.push({steps:[]})
     const group=groups[groups.length-1]
+    if(message.role==='TOOL') group.plan=(message.details as {plan?:PlanStep[]})?.plan
     if(newTurn)group.user=message
     else group.steps.push(message)
   }
@@ -77,6 +79,7 @@ const turns=computed(()=>{
       <AgentMessage v-if="group.user" :message="group.user" :chat-id="chatId" />
       <details v-if="group.answer && group.steps.length" class="turn-history">
         <summary>用时 {{ group.elapsed }}</summary>
+        <AgentPlan v-if="group.plan" :plan="group.plan"/>
         <AgentMessage v-for="step in group.steps" :key="step.id" :message="step" :chat-id="chatId" />
       </details>
       <template v-else>

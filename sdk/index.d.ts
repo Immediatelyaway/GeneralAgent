@@ -17,6 +17,10 @@ export interface Message {
   createdAt: string
   attachments?: {name:string; size:number; kind:string}[]
 }
+export interface PlanStep {
+  step: string
+  status: 'pending' | 'in_progress' | 'completed'
+}
 export interface Conversation {
   chat: Chat
   messages: Message[]
@@ -27,7 +31,7 @@ export interface Conversation {
     description: string
     kind: 'APPROVAL' | 'QUESTION'
     tool: string
-    data?: {modelProposed?:boolean; purpose?:string; step?:number}
+    data?: {modelProposed?:boolean; planner?:'codex'|'model'; purpose?:string; step?:number; plan?:PlanStep[]; choices?:string[]}
     options: {value:string; label:string}[]
   }
 }
@@ -42,13 +46,14 @@ export interface CatalogTool {
   acceptsInput:boolean
 }
 export interface AgentClient {
-  session(): Promise<{id:string; preferences:Record<string, unknown>}>
+  session(): Promise<{id:string; codexAvailable?:boolean; preferences:Record<string, unknown>}>
   tools(): Promise<CatalogTool[]>
   models(): Promise<{id:string; name:string; provider:string; vision:boolean}[]>
   listChats(query?: string): Promise<Chat[]>
   createChat(settings?: Partial<Omit<Chat,'id'|'updatedAt'|'busy'>>): Promise<Chat>
   chat(chatId: string, signal?: AbortSignal): Promise<Conversation>
   send(chatId: string, text: string, attachments?: Attachment[]): Promise<Conversation>
+  codex(chatId:string, goal:string, attachments?:Attachment[]): Promise<Conversation>
   flow(chatId: string, steps: {name:string; argument?:string}[], attachments?:Attachment[]): Promise<Conversation>
   resolve(chatId: string, pendingId: string, decision: string): Promise<Conversation>
   cancel(taskId: string): Promise<Record<string, unknown>>

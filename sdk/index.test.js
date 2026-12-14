@@ -57,3 +57,16 @@ test('flow serializes steps without interpreting attachments and rejects command
   assert.throws(()=>api.flow('42',[{name:'column'},{name:'x /other'}]))
   assert.equal(calls.length,1)
 })
+test('native routing is explicit, does not approve tools or retry with another provider',async()=>{
+  const requests=[]
+  const api=createAgentClient({fetch:async(url,opts)=>{
+    if (url.endsWith('/csrf')) return Response.json({data:{headerName:'X-CSRF',token:'token'}})
+    requests.push(JSON.parse(opts.body))
+    return Response.json({data:{pending:{data:{planner:'codex',plan:[{step:'check',status:'in_progress'}]}}}})
+  }})
+  assert.throws(()=>api.codex('1','  '))
+  assert.throws(()=>api.codex('1','test',[{kind:'IMAGE'}]))
+  const response=await api.codex('1',' check ')
+  assert.equal(response.pending.data.plan[0].status,'in_progress')
+  assert.deepEqual(requests,[{text:'/codex check',attachments:[]}])
+})

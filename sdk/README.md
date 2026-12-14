@@ -37,3 +37,7 @@ console.log(report.pending ?? report.messages.at(-1))
 ```
 
 通过 `tools()` 取得当前用户可用工具，组合 2 至 6 步。后续工具必须支持 `acceptsInput`，写操作只能是最后一步。包含 `|>` 的原始文本请作为附件传入。遇到 `QUESTION` 向用户展示问题，调用 `resolve` 传入用户回答。审批和澄清后都应再次等待并检查 `pending`，直到任务完成。详见[多步任务与审批](../docs/integration.md#多步任务与审批)。
+
+### 原生 Codex 入口
+
+确认 `(await client.session()).codexAvailable` 后，可用 `client.codex(chat.id, goal, attachments)` 显式选择独立 Codex 服务。目标及继续规划所需的结果会发送至 OpenAI。示例见 [codex.mjs](../examples/codex.mjs)。`wait` 返回后检查 `pending.data.plan` 和 `pending.data.choices`，展示实际操作，收到用户决定后再调用 `resolve`。当前任务可订阅 `AGENT_PLAN_UPDATED`。详见[接入说明](../docs/integration.md#原生-codex-调度)。

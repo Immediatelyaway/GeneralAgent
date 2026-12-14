@@ -45,6 +45,7 @@ class GeneralAgentTest {
     @Container static final MySQLContainer<?> db=new MySQLContainer<>("mysql:8.4");
     @DynamicPropertySource
     static void setup(DynamicPropertyRegistry r) {
+        r.add("AGENT_CODEX_BIN",()->"");
         r.add("AGENT_WORKSPACE",workspace::toString);
         r.add("spring.datasource.url",db::getJdbcUrl);
         r.add("spring.datasource.username",db::getUsername);
@@ -68,6 +69,13 @@ class GeneralAgentTest {
             Thread.sleep(100);
         }
         throw new AssertionError("Task did not finish");
+    }
+
+    @Test void nativePlannerRequiresOptIn() throws Exception {
+        assertThat(endpoints.session(owner).get("codexAvailable")).isEqualTo(false);
+        long id=Long.parseLong(chats.create(1,json.createObjectNode()).id());
+        endpoints.turn(owner,id,new AgentEndpoints.Turn("/codex show time",List.of()));
+        assertThat(done(id).messages().getLast().text()).contains("未启用 Codex");
     }
 
     @Test void workspaceCommands() throws Exception {
@@ -208,9 +216,13 @@ class GeneralAgentTest {
         endpoints.turn(owner,id,new AgentEndpoints.Turn("/flow /calc 12*9 |> /todo 核对金额",List.of()));
         var first=done(id).pending();
         assertThat(first.tool()).isEqualTo("calc");
+        assertThat(first.data().at("/plan/0/status").asText()).isEqualTo("in_progress");
+        assertThat(first.data().at("/plan/1/status").asText()).isEqualTo("pending");
         endpoints.resolve(owner,id,new AgentEndpoints.Decision(first.id(),"approve"));
         var second=done(id).pending();
         assertThat(second.description()).isEqualTo("/todo 核对金额 108");
+        assertThat(second.data().at("/plan/0/status").asText()).isEqualTo("completed");
+        assertThat(second.data().at("/plan/1/status").asText()).isEqualTo("in_progress");
         endpoints.resolve(owner,id,new AgentEndpoints.Decision(second.id(),"approve"));
         var number=done(id).messages().getLast().text().split("#")[1];
         chats.patch(1,id,json.createObjectNode().put("approval","CHANGES"));
@@ -232,13 +244,19 @@ class GeneralAgentTest {
                 String proposal = body.contains("unknown") ? "save_note" : "time";
                 var result = json.createObjectNode();
                 var plan=json.createObjectNode().put("name",proposal).put("argument","");
-                if (body.contains("csv-test")) {
+                if (body.contains("verify-write-test")) {
+                    if (!body.contains("call_id") || body.contains("已保存笔记")) plan.put("name","notes").put("argument","verify-tag").put("more",!body.contains("已保存笔记"));
+                    else plan.put("name","note").put("argument","verify-tag").put("more",true);
+                } else if (body.contains("csv-test")) {
                     if (body.contains("never-send-raw")) plan=json.createObjectNode();
                     else if (body.contains("72319")) plan.put("name","stats").put("argument","@previous");
                     else plan.put("name","column").put("argument","金额 @file").put("more",true);
                 } else if (body.contains("sequence-test")) {
-                    if (!body.contains("input-amount")) plan=json.createObjectNode().put("question","input-amount?");
-                    else if (!body.contains("12345")) plan.put("name","calc").put("argument","2469*5").put("more",true);
+                    if (!body.contains("input-amount")) {
+                        plan=json.createObjectNode().put("question","input-amount?");
+                        plan.putArray("choices").add("2469").add("321");
+                    }
+                    else if (!body.contains("12345")) plan.put("name","calc").put("argument","2469*5").putArray("next").add("保存到笔记");
                     else if (!body.contains("已保存笔记")) plan.put("name","note").put("argument","合计 @previous").put("more",true);
                     else plan=json.createObjectNode().put("answer","已核实并保存 12345");
                 } else if (body.contains("repeat-test")) plan.put("more",true);
@@ -303,15 +321,24 @@ class GeneralAgentTest {
             endpoints.turn(owner,id,new AgentEndpoints.Turn("sequence-test",List.of()));
             var question=done(id).pending();
             assertThat(question.kind()).isEqualTo("QUESTION");
+            assertThat(question.data().at("/choices/0").asText()).isEqualTo("2469");
             endpoints.resolve(owner,id,new AgentEndpoints.Decision(question.id(),"2469"));
             var calc=done(id).pending();
             assertThat(calc.tool()).isEqualTo("calc");
+            assertThat(calc.data().at("/plan/1/step").asText()).isEqualTo("保存到笔记");
             assertThat(calc.data().path("modelProposed").asBoolean()).isTrue();
             endpoints.resolve(owner,id,new AgentEndpoints.Decision(calc.id(),"approve"));
             var note=done(id).pending();
             assertThat(note.description()).isEqualTo("/note 合计 12345");
             endpoints.resolve(owner,id,new AgentEndpoints.Decision(note.id(),"approve"));
             assertThat(done(id).messages().getLast().text()).isEqualTo("已核实并保存 12345");
+            endpoints.turn(owner,id,new AgentEndpoints.Turn("verify-write-test",List.of()));
+            for (String tool:List.of("notes","note","notes")) {
+                var next=done(id).pending();
+                assertThat(next.tool()).isEqualTo(tool);
+                endpoints.resolve(owner,id,new AgentEndpoints.Decision(next.id(),"approve"));
+            }
+            assertThat(done(id).messages().getLast().text()).contains("verify-tag");
             endpoints.turn(owner,id,new AgentEndpoints.Turn("repeat-test",List.of()));
             var repeat=done(id).pending();
             endpoints.resolve(owner,id,new AgentEndpoints.Decision(repeat.id(),"approve"));

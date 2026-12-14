@@ -15,7 +15,7 @@ final class ToolRegistry {
     ToolRegistry(List<ChatTool> registrations) {
         for (var tool : java.util.stream.Stream.concat(registrations.stream(), UtilityTools.all().stream()).toList()) {
             String name = tool.name();
-            if (!name.matches("[a-z][a-z0-9_]{0,39}") || (name.equals("doc") || name.equals("flow"))
+            if (!name.matches("[a-z][a-z0-9_]{0,39}") || java.util.Set.of("doc","flow","codex").contains(name)
                     || tool.label().isBlank() || tool.label().length() > 120) {
                 throw new IllegalArgumentException("Invalid tool registration: " + name);
             }

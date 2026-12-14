@@ -55,6 +55,15 @@ export function createAgentClient({baseUrl = '/api/v1', fetch: send = globalThis
     send: (chatId, text, attachments = []) => request(path(chatId) + '/turns', {
       method:'POST', body:{text, attachments}
     }),
+    codex(chatId, goal, attachments = []) {
+      if (typeof goal !== 'string' || !goal.trim() || goal.trim().length>19993)
+        throw new TypeError('Expected a non-empty Codex goal of up to 19993 characters')
+      if (!Array.isArray(attachments) || attachments.length>1 || attachments.some(a=>!['TEXT','FILE'].includes(a?.kind)))
+        throw new TypeError('Codex accepts at most one text or DOCX attachment')
+      return request(path(chatId) + '/turns', {
+        method:'POST', body:{text:'/codex ' + goal.trim(),attachments}
+      })
+    },
     flow(chatId, steps, attachments = []) {
       if (!Array.isArray(steps) || steps.length < 2 || steps.length > 6)
         throw new TypeError('Expected 2 to 6 steps')

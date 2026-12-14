@@ -431,9 +431,12 @@ public class AgentChatStore {
                     String kind = rs.getString("kind");
                     var payload = parse(rs.getString("payload"));
                     var data = json.createObjectNode();
+                    if (payload.has("plan")) data.set("plan",payload.path("plan"));
+                    if (payload.has("choices")) data.set("choices",payload.path("choices"));
                     if (payload.has("goal")) {
                         data.put("modelProposed",true).put("purpose",payload.path("purpose").asText())
-                            .put("step",payload.path("observations").size()+1);
+                            .put("planner",payload.path("codex").asBoolean()?"codex":"model")
+                            .put("step",payload.path("step").asInt()+1);
                     }
                     return new StoredPending(new Pending(rs.getString("id"), kind,
                             rs.getString("tool"), rs.getString("title"), rs.getString("description"),

@@ -30,6 +30,7 @@ export interface ChatMessage {
   attachments?: { name: string; size: number; kind?: string }[]
   createdAt: string
 }
+export interface PlanStep {step:string; status:'pending'|'in_progress'|'completed'}
 export interface ChatPrompt {
   id: string
   kind: 'APPROVAL' | 'QUESTION'
@@ -37,7 +38,7 @@ export interface ChatPrompt {
   title: string
   description?: string
   options?: { value: string; label: string }[]
-  data?: Record<string, unknown>
+  data?: {modelProposed?:boolean; planner?:'codex'|'model'; purpose?:string; step?:number; plan?:PlanStep[]; choices?:string[]}
 }
 export interface ChatDetail {
   chat: AgentChat

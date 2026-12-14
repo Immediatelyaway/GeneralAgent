@@ -9,6 +9,7 @@ import UiDialog from '../../components/UiDialog.vue'
 import UiSelect from '../../components/UiSelect.vue'
 import { useNotices } from '../../stores/notices'
 import { useSession } from '../../stores/session'
+import AgentPlan from './AgentPlan.vue'
 import AgentToolbox from './AgentToolbox.vue'
 import type { CatalogTool } from './toolbox'
 import AgentComposer from './AgentComposer.vue'
@@ -18,7 +19,7 @@ import AgentThread from './AgentThread.vue'
 import type { TaskEvent } from '../../types/model'
 import { collectAgentFiles, packAgentFiles, type AgentFile } from './agentFiles'
 import { chatPage, chatUrl, useAgentChats,
-  type AgentChat, type Approval, type ChatDetail, type ChatStrength } from './agentChat'
+  type AgentChat, type PlanStep, type Approval, type ChatDetail, type ChatStrength } from './agentChat'
 
 const props = withDefaults(defineProps<{
   embedded?: boolean
@@ -57,7 +58,12 @@ const managing = ref(false)
 const deleting = ref(false)
 const titleEdit = ref('')
 const groupEdit = ref('')
-const tools = ref<CatalogTool[]>([])
+const serverTools = ref<CatalogTool[]>([])
+const tools=computed<CatalogTool[]>(()=>session.user?.codexAvailable ? [
+  {name:'codex',label:'Codex 调度',category:'任务',description:'将本轮目标交给独立的 Codex 模型。工具调用逐步确认。',example:'统计待办并按优先级提出建议',readOnly:false},
+  ...serverTools.value
+] : serverTools.value)
+const livePlan=ref<PlanStep[]>([])
 const toolboxOpen = ref(false)
 const stopping = ref(false)
 let interval: number | undefined
@@ -101,6 +107,7 @@ function schedule(delay = stream?.readyState===EventSource.OPEN ? 2400 : 900) {
 watch(() => detail.value?.chat.busy ? detail.value.activeTaskId : undefined, id => {
   stream?.close()
   stream=undefined
+  livePlan.value=[]
   partial.value=''
   if (!id || stale) return
   const events=stream=new EventSource(apiPath('/tasks/'+id+'/events'))
@@ -110,7 +117,11 @@ watch(() => detail.value?.chat.busy ? detail.value.activeTaskId : undefined, id 
     const event=JSON.parse(message.data) as TaskEvent
     if (event.sequence<=sequence) return
     sequence=event.sequence
-    if (event.type==='AGENT_TEXT_DELTA' && typeof event.payload?.delta==='string') {
+    if (event.type==='AGENT_PLAN_UPDATED' && Array.isArray(event.payload?.plan)) {
+      const jump=atBottom()
+      livePlan.value=event.payload.plan as PlanStep[]
+      if (jump) scrollDown()
+    } else if (event.type==='AGENT_TEXT_DELTA' && typeof event.payload?.delta==='string') {
       const jump=atBottom()
       partial.value+=event.payload.delta
       if (jump) scrollDown()
@@ -179,7 +190,7 @@ watch(() => store.chats.find(item=>item.id===chatId.value), chat=>{
 })
 watch(() => pending.value?.id,() => { question.value='' })
 onMounted(async () => {
-  try { tools.value = await api('/agent/tools') }
+  try { serverTools.value = await api('/agent/tools') }
   catch (error) { notices.failed(error) }
 })
 watch(embeddedChatId,id=>emit('chat',id))
@@ -403,6 +414,7 @@ async function favoriteChat() {
         <div v-if="failed" class="agent-inline-error" role="alert"><CircleAlert :size="16" /> {{ failed }} <button type="button" class="bare-link" @click="refresh()">重试</button></div>
 
         <AgentThread v-if="detail?.messages.length" :messages="detail.messages" :chat-id="chatId" :pending="!!pending" @branch="openBranch" :working="detail.chat.busy" :partial="partial" />
+        <AgentPlan :plan="pending?.data?.plan ?? livePlan"/>
         <AgentProgress v-if="(detail?.chat.busy || (!detail && active)) && !partial">{{ tailActivity ? '正在核对工具结果' : '正在处理任务' }}</AgentProgress>
 
         <section v-if="pending" class="agent-prompt" aria-label="待你处理">
@@ -410,9 +422,9 @@ async function favoriteChat() {
             <component :is="pending.kind==='APPROVAL' ? ShieldCheck : BookOpenText" :size="18" aria-hidden="true" />
             <h2>{{ pending.title }}</h2>
           </div>
-          <p v-if="pending.data?.modelProposed && pending.data?.purpose">{{ pending.data.purpose }}</p>
+          <p v-if="pending.data?.modelProposed && pending.data?.purpose && (pending.data.plan?.length ?? 0)<2">{{ pending.data.purpose }}</p>
           <p v-if="pending.description" dir="auto" class="operation-preview">{{ pending.description }}</p>
-          <small v-if="pending.data?.modelProposed" class="muted">{{pending.kind==='QUESTION' ? '回答会发送给所选模型，请勿提供密码或密钥。' : '模型建议的操作。批准后会执行此步骤，结果可能发送给所选模型以继续任务。'}}</small>
+          <small v-if="pending.data?.modelProposed" class="muted">{{pending.kind==='QUESTION' ? '回答会发送给' : '批准后会执行此步骤，结果可能发送给'}}{{pending.data.planner==='codex'?'独立的 Codex 模型':'所选模型'}}。请勿提供密码或密钥。</small>
           <div v-if="pending.options?.length" class="agent-prompt-actions">
             <UiButton v-for="option in pending.options" :key="option.value" :variant="option.value==='approve' ? 'primary' : 'default'"
               :disabled="active" @click="resolve(option.value)">{{ option.label }}</UiButton>
@@ -422,6 +434,9 @@ async function favoriteChat() {
             <UiButton :disabled="active" variant="primary" @click="resolve('approve')">批准</UiButton>
           </div>
           <form v-else class="agent-answer" @submit.prevent="resolve(question)">
+            <div v-if="pending.data?.choices?.length" class="suggestions">
+              <UiButton v-for="item in pending.data.choices" :key="item" type="button" :disabled="active" :aria-pressed="question===item" @click="question=item">{{ item }}</UiButton>
+            </div>
             <input v-model="question" required maxlength="2000" aria-label="回答智能体" placeholder="输入回答" />
             <UiButton type="button" :disabled="active" @click="resolve('decline')">停止</UiButton>
             <UiButton type="submit" variant="primary" :disabled="active || !question.trim()">提交回答</UiButton>
@@ -440,6 +455,7 @@ async function favoriteChat() {
         <input type="checkbox" v-model="shareContext" :disabled="active || detail?.chat.busy" />
         附带当前页面内容（{{ context.length }} 字）
       </label>
+      <small v-if="draft.trimStart().startsWith('/codex ') && session.user?.codexAvailable" class="muted">本轮使用独立 Codex 模型，目标会发往 OpenAI，工具调用逐步确认。</small>
       <AgentComposer ref="composer" v-model:draft="draft" :model-id="modelSelection" :approval="approval" :strength="strength" :files="files"
         :has-tools="!!tools.length" @toolbox="toolboxOpen=true" :can-stop="!!(detail?.activeTaskId && detail.chat.busy)" @stop="stopTask"
         :models="store.models" :working="active || detail?.chat.busy || loading" :blocked="!!pending || !!failed" :can-send="canSend" :landing="showWelcome"
@@ -515,6 +531,9 @@ async function favoriteChat() {
 .agent-prompt p { white-space:pre-wrap; overflow-wrap:anywhere; margin:5px 0; }
 .operation-preview { max-height:32dvh; overflow:auto; unicode-bidi:plaintext; }
 .agent-prompt-actions,.agent-answer { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:9px; }
+.suggestions { display:flex;gap:6px;flex-wrap:wrap;flex-basis:100%; }
+.suggestions button { white-space:normal;overflow-wrap:anywhere;height:auto;text-align:left;max-width:100% }
+.suggestions button[aria-pressed=true] { color:var(--on-accent);background:var(--accent-fill) }
 .agent-answer input { flex:1; min-width:140px; }
 .agent-composer-note { margin:0 0 5px; }
 @media(max-width:540px) { .agent-page-heading { padding-inline:var(--agent-heading-start,14px) 14px; } }
