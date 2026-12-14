@@ -275,7 +275,12 @@ async function setApproval(mode: Approval) {
 function setStrength(value: ChatStrength) {
   strength.value=value
   const id = detail.value?.chat.id
-  if (!id) return
+  if (!id) {
+    updatingStrength=updatingStrength.then(async ()=>{
+      if (strength.value===value) await session.save({preferences:{agentStrength:value}})
+    }).catch(notices.failed)
+    return
+  }
   updatingStrength=updatingStrength.then(async ()=>{
     if (id!==chatId.value || strength.value!==value || detail.value?.chat.strength===value) return
     try {

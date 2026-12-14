@@ -2,16 +2,12 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { Check, ChevronLeft, ChevronRight, RotateCcw, Zap } from 'lucide-vue-next'
+import { strengthOptions as levels } from '../settings/preferenceOptions'
 import type { AgentModel, ChatStrength } from './agentChat'
 
 const props = defineProps<{ models: AgentModel[]; disabled?: boolean; clearable?: boolean; modal?: boolean }>()
 const strength = defineModel<ChatStrength>({ required:true })
 const modelId = defineModel<string>('modelId', { required:true })
-const levels = [
-  {value:'FAST',label:'极速'},
-  {value:'BALANCED',label:'均衡'},
-  {value:'PRECISE',label:'精细'},
-] as const
 const open = ref(false)
 const picking = ref(false)
 const trigger = ref<InstanceType<typeof PopoverTrigger>>()
@@ -62,9 +58,9 @@ function move(event: KeyboardEvent) {
 <template>
   <PopoverRoot v-model:open="open" :modal="modal">
     <PopoverTrigger ref="trigger" class="chat-strength-trigger" :disabled="disabled"
-      :aria-label="modelId ? '思考强度：'+current.label : '选择模型'" :aria-description="modelId ? label : '也可设置思考强度'">
+      :aria-label="modelId ? '思考强度：'+current.name : '选择模型'" :aria-description="modelId ? label : '也可设置思考强度'">
       <Zap :size="15" aria-hidden="true" /><span class="model-pill">{{ label }}</span>
-      <span class="strength-pill">{{ current.label }}</span>
+      <span class="strength-pill">{{ current.name }}</span>
     </PopoverTrigger>
     <PopoverPortal :to="portalTarget">
       <PopoverContent class="chat-strength-panel" side="top" align="end" :side-offset="10" :collision-padding="12"
@@ -74,17 +70,18 @@ function move(event: KeyboardEvent) {
             <Zap class="strength-icon" :size="18" aria-hidden="true" />
             <button ref="modelButton" class="chat-model-button" type="button" aria-label="选择基座模型"
               aria-haspopup="listbox" :disabled="disabled" @click="showModels">
-              <strong>{{ current.label }}</strong>
+              <strong>{{ current.name }}</strong>
               <span>{{ label }} <ChevronRight :size="14" aria-hidden="true" /></span>
             </button>
             <button class="icon-button" type="button" aria-label="重置思考强度" title="重置为均衡"
               :disabled="disabled || strength==='BALANCED'" @click="strength='BALANCED'"><RotateCcw :size="16" /></button>
           </div>
-          <div class="chat-strength-range" :style="{'--strength-position':index*50+'%'}">
+          <div class="chat-strength-range" :style="{'--strength-position':index*100/(levels.length-1)+'%'}">
             <div class="chat-strength-track" aria-hidden="true"><span /></div>
             <span class="chat-strength-thumb-path" aria-hidden="true"><span /></span>
-            <input type="range" min="0" max="2" step="1" :value="index" aria-label="思考强度" :disabled="disabled"
-              :aria-valuetext="current.label" @input="strength=levels[($event.target as HTMLInputElement).valueAsNumber].value" />
+            <div class="strength-ticks" aria-hidden="true"><i v-for="level in levels" :key="level.value"/></div>
+            <input type="range" min="0" :max="levels.length-1" step="1" :value="index" aria-label="思考强度" :disabled="disabled"
+              :aria-valuetext="current.name" @input="strength=levels[($event.target as HTMLInputElement).valueAsNumber].value" />
           </div>
         </template>
         <template v-else>
@@ -126,7 +123,9 @@ function move(event: KeyboardEvent) {
 .chat-strength-track { position:absolute; inset:5px 0; overflow:hidden; border-radius:18px; background:var(--soft); box-shadow:inset 0 0 0 1px var(--border); }
 .chat-strength-track > span { position:relative; display:block; height:100%; width:calc(var(--strength-position) * .93 + 7%); border-radius:inherit; background:linear-gradient(110deg,color-mix(in srgb,var(--accent-fill) 79%,black),var(--accent-fill) 55%,color-mix(in srgb,var(--accent-fill) 70%,white)); transition:width 320ms cubic-bezier(.22,.7,.3,1); }
 .chat-strength-track > span::after { content:""; position:absolute; inset:0; background:radial-gradient(circle at 12% 24%,#fff9 0 1px,transparent 2px),radial-gradient(circle at 23% 81%,#fff6 0 1px,transparent 2px),radial-gradient(circle at 36% 44%,#fff9 0 1px,transparent 2px),radial-gradient(circle at 57% 71%,#fff8 0 1px,transparent 2px),radial-gradient(circle at 72% 32%,#fff8 0 1px,transparent 2px),radial-gradient(circle at 89% 74%,#fff7 0 1px,transparent 2px); }
-.chat-strength-thumb-path { position:absolute; inset:0 15px; pointer-events:none; }
+.strength-ticks{position:absolute;inset:0 15px;display:flex;align-items:center;justify-content:space-between;mix-blend-mode:difference;pointer-events:none}
+.strength-ticks i{width:4px;height:4px;border-radius:50%;background:#888}
+.chat-strength-thumb-path {z-index:1; position:absolute; inset:0 15px; pointer-events:none; }
 .chat-strength-thumb-path > span { position:absolute; top:50%; left:var(--strength-position); width:30px; height:30px; border:1px solid #0002; border-radius:50%; transform:translate(-50%,-50%); background:#fff; box-shadow:0 1px 4px #0003; transition:left 320ms cubic-bezier(.22,.7,.3,1); }
 .chat-strength-range input { position:absolute; inset:0; appearance:none; width:100%; height:100%; min-height:0; margin:0; opacity:0; }
 .chat-strength-range:has(input:focus-visible) { outline:2px solid var(--accent-fill); border-radius:18px; }

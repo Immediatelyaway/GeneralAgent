@@ -40,9 +40,12 @@ class GeneralAgentTest {
     }
     @Autowired SaveNote notes;
 
+    @org.junit.jupiter.api.io.TempDir static java.nio.file.Path workspace;
+
     @Container static final MySQLContainer<?> db=new MySQLContainer<>("mysql:8.4");
     @DynamicPropertySource
     static void setup(DynamicPropertyRegistry r) {
+        r.add("AGENT_WORKSPACE",workspace::toString);
         r.add("spring.datasource.url",db::getJdbcUrl);
         r.add("spring.datasource.username",db::getUsername);
         r.add("spring.datasource.password",db::getPassword);
@@ -65,6 +68,31 @@ class GeneralAgentTest {
             Thread.sleep(100);
         }
         throw new AssertionError("Task did not finish");
+    }
+
+    @Test void workspaceCommands() throws Exception {
+        long id=Long.parseLong(chats.create(1,json.createObjectNode().put("approval","CHANGES")).id());
+        endpoints.turn(owner,id,new AgentEndpoints.Turn("/write sample.md 测试",List.of()));
+        var action=done(id).pending();
+        assertThat(action.tool()).isEqualTo("write");
+        assertThat(workspace.resolve("sample.md")).doesNotExist();
+        endpoints.resolve(owner,id,new AgentEndpoints.Decision(action.id(),"approve"));
+        assertThat(done(id).messages().getLast().text()).contains("已新建");
+        endpoints.turn(owner,id,new AgentEndpoints.Turn("/read sample.md",List.of()));
+        assertThat(done(id).messages().getLast().text()).contains("测试");
+    }
+
+    @Test void strengthRoundTrip() throws Exception {
+        var chat=chats.create(1,json.createObjectNode());
+        assertThat(chat.strength()).isEqualTo("BALANCED");
+        long id=Long.parseLong(chat.id());
+        for (String level:List.of("FAST","LIGHT","PRECISE","DEEP","BALANCED")) {
+            endpoints.save(owner,json.createObjectNode().put("agentStrength",level));
+            chats.patch(1,id,json.createObjectNode().put("strength",level));
+            assertThat(chats.conversation(1,id).chat().strength()).isEqualTo(level);
+        }
+        assertThatThrownBy(()->chats.patch(1,id,json.createObjectNode().put("strength","UNKNOWN")))
+                .isInstanceOf(io.generalagent.common.ApiException.class);
     }
 
     @Test void toolsRequireApprovalAndRespectOwnership() throws Exception {

@@ -15,6 +15,7 @@ import java.util.Base64;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -33,7 +34,12 @@ public class AgentChatStore {
             FROM agent_chat
             """;
     private static final Set<String> APPROVALS = Set.of("ASK", "CHANGES", "AUTO");
-    private static final Set<String> STRENGTHS = Set.of("FAST", "BALANCED", "PRECISE");
+    static final Map<String,String> STRENGTHS = Map.of(
+            "FAST", "极速，优先直接给出结论。",
+            "LIGHT", "轻量，附上关键依据或必要步骤。",
+            "BALANCED", "均衡，兼顾解释和可操作性。",
+            "PRECISE", "精细，核对前提、细节与边界条件。",
+            "DEEP", "深入，比较可行方案，检验反例与风险，并给出有依据的建议。");
     static final int MAX_FILES = 200;
     private static final int MAX_FILE_BYTES = 4 * 1024 * 1024;
     private static final int MAX_ATTACHMENT_BYTES = 12 * 1024 * 1024;
@@ -624,7 +630,7 @@ public class AgentChatStore {
     }
 
     private static String strength(String value) {
-        if (!STRENGTHS.contains(value)) throw ApiException.badRequest("AGENT_INVALID_FIELD", "请选择有效的思考强度");
+        if (!STRENGTHS.containsKey(value)) throw ApiException.badRequest("AGENT_INVALID_FIELD", "请选择有效的思考强度");
         return value;
     }
 

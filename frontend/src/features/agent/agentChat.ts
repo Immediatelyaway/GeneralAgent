@@ -4,7 +4,7 @@ import { api } from '../../api/http'
 import { useSession } from '../../stores/session'
 
 export type Approval = 'ASK' | 'CHANGES'
-export type ChatStrength = 'FAST' | 'BALANCED' | 'PRECISE'
+export type ChatStrength = typeof import('../settings/preferenceOptions').strengthOptions[number]['value']
 export const approvalModes = [
   { value:'ASK', name:'逐项确认', description:'每次调用工具前询问。' },
   { value:'CHANGES', name:'修改前确认', description:'查询自动执行。修改资料前先展示操作清单。' },

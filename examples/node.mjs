@@ -17,7 +17,7 @@ const client = createAgentClient({
 
 const tools = await client.tools()
 console.log('可用工具', tools.map(t => '/' + t.name))
-const chat = await client.createChat({title:'Node.js 接入示例', approval:'CHANGES'})
+const chat = await client.createChat({title:'Node.js 接入示例', approval:'CHANGES', strength:'BALANCED'})
 await client.send(chat.id, '/time')
 const state = await client.wait(chat.id)
 if (state.pending) console.log('等待用户确认', state.pending)

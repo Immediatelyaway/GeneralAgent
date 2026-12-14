@@ -4,7 +4,7 @@ export interface Chat {
   modelId: string | null
   groupId: string | null
   approval: 'CHANGES' | 'ASK' | 'AUTO'
-  strength: 'FAST' | 'BALANCED' | 'PRECISE'
+  strength: 'FAST' | 'LIGHT' | 'BALANCED' | 'PRECISE' | 'DEEP'
   favorited: boolean
   busy: boolean
   updatedAt: string

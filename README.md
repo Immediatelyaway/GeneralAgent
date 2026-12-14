@@ -34,17 +34,38 @@ npm run dev
 
 1. 打开 [聊天页](http://127.0.0.1:5173/agent)。演示用户名为 `1`，密码为本机 `.env` 的 `AGENT_DEMO_PASSWORD`。若端口被占用，使用 Vite 输出的地址。
 2. 发送 `/time` 或「现在几点」即可测试工具。选择「逐项确认」可以体验拒绝或批准操作。新建对话、搜索、收藏、分组、分支和删除都会写入本机数据库。
-3. 打开 [模型设置](http://127.0.0.1:5173/settings/ai?view=provider)，填写 OpenAI 兼容服务的 API 根地址和密钥，测试并启用文本模型。刷新模型，选择默认模型与思考强度，保存后新建聊天。支持本机 Ollama，详见下表。
+3. 点击左下角用户图标，进入[模型设置](http://127.0.0.1:5173/settings/ai?view=provider)，填写 OpenAI 兼容服务的 API 根地址和密钥，测试并启用文本模型。回到新聊天，在输入框选择模型和思考强度。新聊天中的选择会自动记住。支持本机 Ollama，详见下表。
 4. 试试附带文本、DOCX、带文字层的 PDF 或图片提问。图片需要开启视觉能力。输入 `/doc 根据下列要点撰写会议纪要……` 可生成 Markdown 和 Word 文档。对话和附件会保存在数据库中，相关内容会发送给所选模型。
 5. 在仓库根目录用 `node --env-file=.env examples/node.mjs` 测试 SDK。它会以演示身份创建会话、调用时间工具、等待并输出结果。
 
 停用时按 Ctrl+C 关闭两个开发进程，在仓库根目录执行 `docker compose down`。再次启动保留原来的 `.env` 和数据库卷。
+
+## macOS 桌面版
+
+桌面客户端使用系统 WebKit，和网页版共用本机的账户、会话和模型配置。需要上面的后端环境、运行中的 Docker 和 Xcode 命令行工具。首次构建或代码更新后，在仓库根目录执行下列命令。请先停止旧版后端。
+
+```sh
+(cd frontend && npm ci && npm run build)
+(cd backend && mvn clean package -DskipTests)
+sh desktop/build.sh
+./desktop/start.command
+```
+
+以后可双击 `desktop/start.command` 启动服务和应用，无需运行 Vite。若已有新版服务运行，可直接打开 `desktop/dist/GeneralAgent.app`。登录密码见本机 `.env` 的 `AGENT_DEMO_PASSWORD`。⌘N 回到新聊天，⌘, 进入设置，⌘R 刷新。退出窗口后服务可继续给网页使用，在启动终端按 Ctrl+C 停止。应用仅做本机签名。
+
+启动脚本新启动的服务默认使用 `desktop/Workspace`。如果复用已运行的后端，以该进程的配置为准。工作目录对连接到同一服务的本机演示客户端可用。普通后端默认不开启工作目录，host 模式禁用这组工具。
+
+- `/files` 列出最多 50 个文件。支持工作目录顶层的 txt、md、csv、json、log，文件名以字母、数字或下划线开头。
+- `/write 记录.md 今天完成了原型` 经批准新建文件，不覆盖已有内容。写入命令全长最多 4000 字符，文件名不含空格。
+- `/read 记录.md` 读取不超过 8 KiB 的 UTF-8 文本。结果会保存在会话中，后续问答可能将其作为历史发给模型。请只放入允许处理的资料。
+- 大文件、PDF、图片或目录外的资料可通过附件选择器手动添加。模型提出的工具操作均须确认，未开放任意系统命令。
 
 ## 服务端配置
 
 | 环境变量 | 作用 |
 | --- | --- |
 | `AGENT_DEMO_PASSWORD` | 本机演示登录密码，至少 16 位。宿主模式下不使用 |
+| `AGENT_WORKSPACE` | 可选的本机专用工作目录，指定已存在的绝对路径。不要设为主目录或项目根目录 |
 | `AGENT_DB_PORT` | 本机 MySQL 端口，默认 13316。端口被占用时在根目录 .env 中设置其他空闲端口，重新加载环境后启动数据库和后端。显式设置 DB_URL 时以该地址为准 |
 | `DB_URL`、`DB_USER`、`DB_PASSWORD` | 默认专用空库为 127.0.0.1:13316/general_agent，用户名 general_agent。首次启动由 Flyway 建表 |
 | `AI_ENCRYPTION_KEY` | 模型凭据加密密钥，32 字节、Base64 编码。请分开备份，丢失会导致原有密钥无法解密 |

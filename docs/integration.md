@@ -55,6 +55,8 @@ onMounted(() => session.load().catch(() => { failed.value = true }))
 | POST `/agent/chats/{id}/resolve` | 显示待审批操作后，提交 `{"pendingId":"待处理项的ID","decision":"approve"}` 或选择 decline |
 | POST `/tasks/{activeTaskId}/cancel` | 请求中止当前任务。外部已提交的操作由接入方处理 |
 
+创建或更新聊天时可传 `strength`，例如 `{"strength":"DEEP"}`。五档依次为 FAST（极速）、LIGHT（轻量）、BALANCED（均衡，默认）、PRECISE（精细）和 DEEP（深入）。该参数通过回答提示词调整细节和核对程度，不要求模型支持专有推理参数。新聊天输入框通过 `PATCH /agent/session` 保存 `agentStrength` 和 `agentModelId`，已有聊天单独保存强度。
+
 等待期间可以轮询会话，也可订阅 SSE，反向代理应关闭事件缓冲。出现 pending 时停下来等用户选择。任务终止或断线后重新获取会话快照，不要因超时重发写操作。参照 [SDK](../sdk/README.md) 和 [Node 示例](../examples/node.mjs)。
 
 附件使用 `{"name":"example.txt","kind":"TEXT","content":"原文"}`。图片使用 IMAGE，DOCX 使用 FILE，二者 content 都是纯 Base64。Vue 端会先提取 PDF 文字。每次最多 200 个文件，单个 4 MiB，合计 12 MiB。模型输入另有限制，附件文本合计 60000 字符，图像合计 2 MiB。不要把密钥、登录 Cookie 或无关页面内容当作附件传递。

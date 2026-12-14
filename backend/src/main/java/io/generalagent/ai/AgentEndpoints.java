@@ -8,7 +8,6 @@ import io.generalagent.task.TaskService;
 import java.security.Principal;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.annotation.Transactional;
@@ -53,7 +52,7 @@ class AgentEndpoints {
         long user=Auth.userId(principal);
         patch.retain("agentStrength","agentModelId");
         if (patch.toString().length()>4096 || (patch.has("agentStrength") &&
-                !Set.of("FAST","BALANCED","PRECISE").contains(patch.path("agentStrength").asText()))) {
+                !AgentChatStore.STRENGTHS.containsKey(patch.path("agentStrength").asText()))) {
             throw ApiException.badRequest("INVALID_PREFERENCES","偏好设置无效");
         }
         var model=patch.path("agentModelId").asText("");
