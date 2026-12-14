@@ -21,9 +21,7 @@ sh scripts/init-env.sh
 set -a
 . ./.env
 set +a
-docker compose up -d --wait
-cd backend
-mvn spring-boot:run
+docker compose up -d --wait && (cd backend && mvn spring-boot:run)
 ```
 
 **终端二启动前端**
@@ -47,7 +45,8 @@ npm run dev
 | 环境变量 | 作用 |
 | --- | --- |
 | `AGENT_DEMO_PASSWORD` | 本机演示登录密码，至少 16 位。宿主模式下不使用 |
-| `DB_URL`、`DB_USER`、`DB_PASSWORD` | 默认专用空库为 127.0.0.1:13306/general_agent，用户名 general_agent。首次启动由 Flyway 建表 |
+| `AGENT_DB_PORT` | 本机 MySQL 端口，默认 13316。端口被占用时在根目录 .env 中设置其他空闲端口，重新加载环境后启动数据库和后端。显式设置 DB_URL 时以该地址为准 |
+| `DB_URL`、`DB_USER`、`DB_PASSWORD` | 默认专用空库为 127.0.0.1:13316/general_agent，用户名 general_agent。首次启动由 Flyway 建表 |
 | `AI_ENCRYPTION_KEY` | 模型凭据加密密钥，32 字节、Base64 编码。请分开备份，丢失会导致原有密钥无法解密 |
 | `AI_LOCAL_OLLAMA_URL` | 可选，例如 `http://127.0.0.1:11434/v1`。地址从服务端访问 |
 | `AI_ALLOWED_PRIVATE_HOSTS` | 私网模型服务的主机白名单，只在明确需要时配置 |
